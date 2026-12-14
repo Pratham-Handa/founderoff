@@ -1,0 +1,11 @@
+module.exports = {
+  "revenue.js": "revenue.js",
+  "index.html": "index.html",
+  "app.js": "app.js",
+  "style.css": "style.css",
+  "peak.svg": "peak.svg",
+  "icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
+  "excel.js": "node_modules/exceljs/dist/exceljs.min.js",
+  "font.woff2":
+    "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
+};

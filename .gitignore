@@ -1,0 +1,8 @@
+node_modules/
+.relay/
+.env
+*.log
+
+.env*
+.vercel/
+dist/
