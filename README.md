@@ -1,70 +1,65 @@
-# Relay 2.0
+# Relay
 
-## Sign in locally
+Relay is a founder’s office dashboard for tracking business development, delivery, and collections across multiple service lines. It brings project updates, meeting decisions, tasks, and billing into one workspace.
 
-Open the local .env in this folder. MEMBER_KEY signs in as Member. FOUNDER_KEY signs in as the founder. Keep two distinct random secrets. Anyone with access to this file can use either role. Never send the whole file to a team member. A host administrator should manage production secrets.
+| Area | What you can do |
+| --- | --- |
+| Overview | Review collections, invoices, outstanding balances, open opportunities, and items that need attention. |
+| Projects and people | Organize work by vertical, track weighted milestones, and refer to companies, projects, and contacts by generated codes. |
+| Meetings and tasks | Schedule meetings, capture decisions and next actions, and turn follow-ups into assigned tasks. |
+| Revenue and billing | Import sales from Excel, record invoices and payments, and apply an existing receipt to an invoice. |
 
-Run `npm ci` once with Node 22.12 or later, then `npm start`. Visit [Relay](http://127.0.0.1:4173/#overview). Local key changes apply on the next request. Use distinct keys of at least 10 characters. Quote values containing #. Shell variables take precedence over .env. Restart for other configuration changes. Sign out through the profile. Sessions last up to 12 hours. Rotating a key invalidates its sessions.
+## Run locally
 
-On a fresh checkout, create .env by running this once in PowerShell.
+Requires Node.js **22.12 or later** and npm. Run these commands from the repository root.
 
-```powershell
+```sh
+npm ci
 node -e "const key=()=>require('node:crypto').randomBytes(24).toString('hex');require('node:fs').writeFileSync('.env','MEMBER_KEY='+key()+'\nFOUNDER_KEY='+key()+'\n',{flag:'wx'})"
+npm start
 ```
 
-## Excel workflow
+The key generation command creates `.env` once and refuses to overwrite an existing file. Open the local file and use its `MEMBER_KEY` to sign in as a member or `FOUNDER_KEY` to sign in as a founder. [Open the local dashboard](http://127.0.0.1:4173/).
 
-1. Create each product under Revenue. Use **Template** to download an empty Excel file.
-2. Enter one sale per row on a worksheet. Use exactly the four header names below in row 1. Paste values, omit subtotals and leave no gaps.
-3. Choose **Import Excel**, select the file, then select a worksheet. Weekly covers seven days from the selected date. Monthly covers one calendar month. Cumulative includes all dates through the selected month. Dates outside the chosen period block the batch. Preview, verify product totals and the number skipped, then confirm.
-4. Filter by product and period to reconcile the saved figures. Overview shows the current month.
-
-For a paid sales register, select its worksheet and choose the corresponding product. Relay recognizes Registration ID, Date, Status, Base Amount, Discount and Net Amount Received within the first 20 rows. It accepts PAID rows and confirmed invoiced Order ID / Order Date rows with a payment reference, ignores the formula total, and uses registration IDs to detect duplicates. Net revenue equals base minus discount. The separate 5% commission applies only to sales imported with this format. Check the monthly breakdown before confirming. Other worksheets remain untouched.
-
-The standard template uses these columns.
-
-| Column | Rule |
+| Variable | Purpose |
 | --- | --- |
-| Transaction ID | Stable text ID per product. Preserve leading zeros. IDs are case-sensitive. |
-| Product | Existing product name. Outer spaces and case are ignored. |
-| Date | Excel date or YYYY-MM-DD in the selected period. |
-| Amount | Nonnegative numeric INR amount, up to two decimal places. No currency symbols or thousands separators in text. |
+| `MEMBER_KEY` | Shared member sign-in key. |
+| `FOUNDER_KEY` | Separate key for founder actions, including approvals, archiving, and financial reversals where supported. |
+| `DATABASE_URL` | PostgreSQL connection URL. Optional for local development and required on Vercel. |
+| `PORT` | Optional local port. Defaults to `4173`. |
+| `HOST` | Optional local bind address. Defaults to `127.0.0.1`. |
 
-The browser reads .xlsx files up to 4 MB and 5,000 transactions. The server rechecks the rows, totals in paise, and saves each accepted batch atomically. A repeated product and transaction ID with the same date and amount is skipped. A conflict blocks the entire upload. Only the founder can remove an imported transaction for correction. Manual entries have no transaction IDs, so keep those sales out of uploaded sheets. Refunds and summary-only spreadsheets are unsupported. Keep your original files separately.
+With no database URL, the local server persists records in the ignored `.relay/` directory. Run one server per local data directory. Use a fresh directory or a separate database for testing.
 
-## Vercel deployment
+## Import sales
 
-1. From this folder run `npm run build`, `npx vercel login`, then `npx vercel link`. Select your team and create or link the project. Use the Other framework preset with the project root here. vercel.json specifies dist and the API rewrite.
-2. In the Vercel project connect [Neon Postgres through Marketplace](https://vercel.com/docs/postgres). Check that the production environment has the Neon connection string under DATABASE_URL. Use a separate database or branch for previews. The app initializes the relational schema on first authenticated access. The database role needs CREATE permission and access to the original relay_workspace table.
-3. In [Settings, Environment Variables](https://vercel.com/docs/environment-variables), add MEMBER_KEY and FOUNDER_KEY as distinct secrets. Set them for the intended environment. Prefer independent production secrets. Never include .env or .relay in source control or deploy them.
-4. For a preview with separate test settings run `npx vercel`. Check sign-in, edit a task, reload and verify persistence. Check both roles. Run `npx vercel --prod` for [production deployment](https://vercel.com/docs/cli/deploy). Redeploy after changing environment variables. Use Vercel access controls or rate limiting before sharing broadly.
-5. Follow the migration and rollback procedure below. Local data stays local.
+1. Create the product in **Revenue**. Download **Template** to start with valid column headers.
+2. Choose **Import Excel** and select a worksheet. Use Weekly, Monthly, or Cumulative to define the reporting period.
+3. Preview the rows and totals before confirming. Preserve transaction IDs as text so leading zeros survive.
 
-Run `npm test` with Chrome installed to exercise mobile and desktop sessions, Excel imports, duplicates, conflicts, task reviews and founder-only deletion on a temporary local workspace.
+The standard template uses `Transaction ID`, `Product`, `Date`, and `Amount`. Use Excel dates or YYYY-MM-DD and numeric INR amounts with up to two decimal places. The importer also supports recognized paid sales registers. Repeated transactions with matching IDs, dates, and amounts are skipped within the same product. Conflicting dates or amounts block the batch. Apply an existing receipt to the invoice when the cash has already been recorded.
 
-## Faster daily workflows
+## Build and test
 
-Use Quick task and press Enter to add a task. The defaults are today and the signed-in user, or the active assignee and category filters. Meeting presets fill the next available quarter-hour at least 15 minutes ahead without checking calendar conflicts. The agenda uses a snapshot of current tasks or revenue.
+```sh
+npm run build
+npm test
+```
 
-Draft summary extracts up to five lines or sentences from notes, prioritizing decisions and actions. Review and edit before saving. Save & draft task saves the meeting and opens a follow-up draft due tomorrow. Save the task separately. Copy recap copies text locally.
+The build copies browser assets into `dist/`. The test suite uses an installed Google Chrome for browser checks and temporary data for API, migration, and billing checks. Tests do not require production credentials.
 
-The bell lists meetings starting within 15 minutes or in progress, tasks due or overdue for you, reviews and the latest teammate comment on each task. Read state and optional desktop alert preferences are per role on this browser. Leave Relay open. Sleeping tabs, browser permissions and closed windows can prevent alerts. No background push, email or calendar sync.
+## Deploy
 
-Where supported, the microphone button starts English dictation after confirmation. Your browser may process audio remotely. Relay saves only the text you submit. Use the keyboard when speech services are unavailable.
+1. Import the repository into Vercel. Use the repository root and the build settings in `vercel.json`.
+2. Configure `DATABASE_URL`, `MEMBER_KEY`, and `FOUNDER_KEY` in Vercel environment settings. Use independent credentials and a separate database or branch for previews. [Vercel environment variables](https://vercel.com/docs/environment-variables)
+3. Deploy and verify both roles, persistence, and financial totals. Keep a database backup before upgrading an existing workspace.
 
-## Business workspace
+The first authenticated request initializes the PostgreSQL schema. When upgrading a legacy workspace, Relay retains the source records and reconciles the migration within a transaction. Before rolling back an upgrade with new writes, preserve both sets of records and reconcile them. An earlier application version cannot represent newer project or billing changes.
 
-Use Add → Company to generate a company alias, then open a project in the relevant vertical. Use one company code across verticals. Never enter identifying names into service categories, notes, products or titles. Keep the identity key separately. Alerts for common email and phone patterns do not catch every identifier. Review migrated records under Settings before linking them. New notes and voice drafts must be reviewed.
+## Security and data handling
 
-Sales stages and delivery weights are independent. Only completed milestones count toward delivery. A founder confirms acceptance. Use a project's Meeting shortcut to carry forward the prior agenda and participants. Complete meeting commits the situation, attendance, confirmed stage, reminders and optional task in one operation. Drafts leave the current situation unchanged. Use Full history for older records.
-
-Overview defaults to this month for collections and invoice issue dates. Pipeline and balances are live snapshots. Legacy and product-only receipts appear under Unassigned until classified. Revenue is measured by cash receipts, including existing Excel sales. Link an existing receipt to one project when applying it to invoices. It can cover multiple invoices on that project. Never enter it again as new cash. Reverse any allocations before voiding cash or invoices. Reversing an allocation alone keeps the original cash receipt. No tax documents are generated.
-
-## Migration, backup and rollback
-
-- Use a separate Neon branch for preview. During cutover keep older deployments read-only and refresh open tabs. Do not mix clients from different releases.
-- On the first authenticated request, the PostgreSQL initializer takes an advisory transaction lock. It saves the original JSON in relay_backup_v1, leaves relay_workspace intact, populates the new tables, and checks the round-tripped records and financial totals before commit. Failed verification rolls the transaction back. Repeated starts reuse relay_meta. For an additional independent backup use a Neon snapshot.
-- The local server keeps the old .relay/workspace.json intact and writes .relay/workspace-v2.json atomically. Run one local server per data directory.
-- Check Settings for the number of legacy receipts and reconciled total, inspect the project logs for failed requests and test both roles. Verify the deployed version before accepting writes.
-- If rollback is required, pause edits and snapshot all tables first. Restore the previous deployment against the original relay_workspace only if there have been no new business writes. V1 cannot represent V2 projects or allocations. If the data has diverged, preserve both versions and reconcile before reopening writes or switching back to V2. Never delete relay_meta as a rollback shortcut.
-- Run npm test for browser checks, API permissions, financial reconciliation, PostgreSQL migration and forced rollback using isolated data. The database test uses PGlite and does not connect to your production database.
+- Treat role keys and database URLs as secrets. Keep them in local environment files or your hosting provider’s secret settings. Keep access keys, client mappings, real workbooks, logs, and database exports out of commits and public issues.
+- Keep the identity mapping for generated codes outside Relay. Use codes in project notes and retain only the information needed for the workflow. Identifying details can still appear in free text.
+- For internet-facing deployments, use HTTPS, long random role keys, and request throttling at the hosting layer. Enable deployment access controls where available. [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection)
+- Relay uses shared role keys. Rotate a key when access changes or disclosure is suspected. Where browser dictation is available, the browser’s speech service may process audio.
+- Report suspected vulnerabilities or exposed data privately to the repository owner. Include a short impact summary and redacted reproduction details.
