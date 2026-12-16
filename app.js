@@ -1,10 +1,32 @@
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   dialog = $("dialog");
-const pages = ["tasks", "revenue", "meetings", "overview"],
-  labels = ["Task board", "Revenue", "Meetings", "Overview"],
+const pages = [
+    "tasks",
+    "revenue",
+    "meetings",
+    "overview",
+    "verticals",
+    "companies",
+    "billing",
+    "people",
+    "settings",
+    "project",
+  ],
+  labels = [
+    "Task board",
+    "Revenue",
+    "Meetings",
+    "Overview",
+    "Verticals",
+    "Companies",
+    "Billing",
+    "People",
+    "Settings",
+    "Project",
+  ],
   singular = ["task", "revenue entry", "meeting"],
-  names = ["Pratham", "Founder"],
+  names = ["Member", "Founder"],
   stages = ["To do", "In progress", "In review", "Done"],
   colors = ["#9399ab", "#547ff5", "#f2aa33", "#29b583"];
 let db,
@@ -48,7 +70,7 @@ const avatar = (i) =>
   '" title="' +
   names[i] +
   '">' +
-  (i ? "F" : "PH") +
+  (i ? "F" : "M") +
   "</span>";
 const date = (offset = 0) => {
   const d = new Date();
@@ -72,6 +94,7 @@ const meetings = () =>
     (a.date + a.time).localeCompare(b.date + b.time),
   );
 const future = (m) =>
+  !m.completed &&
   +new Date(m.date + "T" + m.time) + m.duration * 60000 > Date.now();
 const bar = (n, c = "var(--purple)") =>
   '<span class="track"><span style="width:' +
@@ -91,16 +114,42 @@ async function api(payload) {
       ? {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ version: db.version, ...payload }),
+          body: JSON.stringify({
+            version: db.version,
+            rev: db[payload.type]?.find?.((r) => r.id === payload.id)?.rev,
+            ...payload,
+          }),
         }
-      : {},
+      : db?.role != null
+        ? { headers: { "x-relay-version": db.role + "-" + db.version } }
+        : {},
   );
   const data = await r.json();
   if (!r.ok) throw Error(data.error || "Unable to update");
+  if (data.unchanged) return db;
+  while (data.receiptCount && data.receiptCount > data.revenue.length) {
+    const page = await fetch("/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "receipts",
+        offset: data.revenue.length,
+        version: data.version,
+      }),
+    });
+    const extra = await page.json();
+    if (!page.ok || !extra.rows?.length)
+      throw Error("Workspace updated. Refresh to reload receipts.");
+    data.revenue.push(...extra.rows);
+  }
   return data;
 }
 async function refresh() {
-  if (document.hidden || dialog.open) return;
+  if (
+    (document.hidden && (!db || db.role === null || !setting("notify"))) ||
+    dialog.open
+  )
+    return;
   const previous = db;
   try {
     const next = await api();
@@ -113,8 +162,16 @@ async function refresh() {
         next.role !== db.role ||
         (db.role !== null && lastSchedule !== scheduleKey()))
     ) {
+      const draft = db?.role === next.role ? $("#quick")?.elements : null;
+      const search = document.activeElement?.id === "q";
       db = next;
       render();
+      const quick = $("#quick");
+      if (draft && quick) {
+        quick.elements.quickTitle.value = draft.quickTitle.value;
+        quick.elements.due.value = draft.due.value;
+        if (search) $("#q").focus();
+      }
     }
   } catch (e) {
     toast(
@@ -131,8 +188,10 @@ async function commit(p) {
     render();
     return true;
   } catch (e) {
-    if (dialog.open) $("#error").textContent = e.message;
-    else {
+    if (dialog.open) {
+      $("#error").textContent = e.message;
+      $("#error").scrollIntoView({ block: "nearest" });
+    } else {
       toast(e.message);
       refresh();
     }
@@ -151,7 +210,9 @@ function scheduleKey() {
   );
 }
 function render() {
+  stopVoice();
   if (db.role === null) {
+    document.body.classList.remove("workspace");
     $("header").innerHTML = "";
     main.innerHTML = "";
     account();
@@ -159,63 +220,29 @@ function render() {
     return;
   }
   lastSchedule = scheduleKey();
-  $("header").innerHTML =
-    '<div class="wrap"><div class="logo"><svg width="33" height="33" viewBox="0 0 34 34"><path fill="#6c4df6" d="M2 17 12 3h19L21 17H2Zm1 14 8-11h18l-8 11z"/></svg>Relay</div><nav>' +
-    pages
-      .map((p, i) =>
-        btn(
-          "page:" + i,
-          icon(
-            [
-              "panels-top-left",
-              "chart-no-axes-combined",
-              "calendar-days",
-              "layout-dashboard",
-            ][i],
-          ) + (i ? labels[i] : "Tasks"),
-          i === page ? "active" : "",
-        ),
-      )
-      .join("") +
-    '</nav><div class="row">' +
-    btn(
-      "alerts",
-      icon("bell", 20) +
-        (db.tasks.some((t) => t.status === 2) ? "<b></b>" : ""),
-      "bell",
-      "Notifications",
-    ) +
-    "<em></em>" +
-    btn(
-      "account",
-      avatar(db.role) +
-        "<strong>" +
-        names[db.role] +
-        "</strong>" +
-        icon("chevron-down", 15),
-      "user",
-      "Account",
-    ) +
-    "</div></div>";
+  shell();
   main.innerHTML =
-    '<div class="heading"><h1>' +
-    labels[page] +
-    "</h1>" +
-    (page === 1
-      ? '<div class="row">' +
-        btn("product", icon("plus", 16) + "Add product", "outline") +
-        btn("upload", icon("upload", 17) + "Import Excel", "primary") +
-        "</div>"
-      : page === 3
-        ? ""
-        : btn(
-            "new:" + page,
-            icon("plus", 19) + "New " + singular[page],
-            "primary",
-          )) +
-    "</div>" +
-    [board, revenue, schedule, overview][page]();
+    page >= 3
+      ? businessPage()
+      : '<div class="heading"><h1>' +
+        labels[page] +
+        "</h1>" +
+        (page === 1
+          ? '<div class="row">' +
+            btn("product", icon("plus", 16) + "Add product", "outline") +
+            btn("upload", icon("upload", 17) + "Import Excel", "primary") +
+            "</div>"
+          : page === 3
+            ? ""
+            : btn(
+                "new:" + page,
+                icon("plus", 19) + "New " + singular[page],
+                "primary",
+              )) +
+        "</div>" +
+        [board, revenue, schedule][page]();
   icons();
+  if (page === 0) bindQuickEntry();
 }
 function summary() {
   const done = db.tasks.filter((t) => t.status === 3).length,
@@ -272,7 +299,9 @@ function board() {
         (tag || owner >= 0 ? " •" : ""),
       "outline" + (tag || owner >= 0 ? " on" : ""),
     ) +
-    '</div></div><div id="results">' +
+    "</div></div>" +
+    quickEntry() +
+    '<div id="results">' +
     results() +
     "</div>"
   );
@@ -327,7 +356,11 @@ function card(t) {
     "</span>" +
     btn("more:" + t.id, icon("ellipsis", 19), "bare", "Task actions") +
     "</div>" +
-    btn("open:0:" + t.id, esc(t.title), "title") +
+    btn(
+      "open:0:" + t.id,
+      esc(stitch(projectOf(t.project)?.code, t.title)),
+      "title",
+    ) +
     (t.status === 1 || t.status === 2
       ? '<div class="progress">' +
         bar(t.progress, t.status === 2 ? "#efad3e" : undefined) +
@@ -355,20 +388,28 @@ function meetingRow(m) {
       "<b>" +
       dt(m.date).getDate() +
       '</b></div><div class="grow"><h3>' +
-      esc(m.title) +
+      esc(stitch(m.code, projectOf(m.project)?.code, m.title)) +
       "</h3><p>" +
       when(m.date) +
       " · " +
       time(m) +
       " · " +
       m.duration +
-      " min</p></div>" +
+      " min" +
+      (m.completed ? " · Completed" : "") +
+      (m.participants?.length
+        ? " · " + m.participants.map((i) => labelOf("contacts", i)).join(", ")
+        : "") +
+      "</p>" +
+      (m.recap ? '<div class="snippet">' + esc(m.recap) + "</div>" : "") +
+      "</div>" +
       icon("chevron-right"),
     "line",
   );
 }
 function schedule() {
   return (
+    meetingPresets() +
     '<div class="switch">' +
     btn("upcoming", "Upcoming", historyView ? "" : "selected") +
     btn("past", "Past", historyView ? "selected" : "") +
@@ -396,6 +437,20 @@ function report(rows, catalog = []) {
     "<h3>Product revenue</h3><h1>" +
     money(sum(rows)) +
     "</h1>" +
+    (rows.some((r) => r.commissionRate)
+      ? '<p class="commission">5% commission on paid sales · <b>' +
+        money(
+          Math.round(
+            rows
+              .filter((r) => r.commissionRate === 0.05)
+              .reduce(
+                (n, r) => n + (r.paise ?? Math.round(r.amount * 100)),
+                0,
+              ) / 20,
+          ) / 100,
+        ) +
+        "</b></p>"
+      : "") +
     products
       .map(
         ([name, v], i) =>
@@ -411,36 +466,6 @@ function report(rows, catalog = []) {
           "</div>",
       )
       .join("")
-  );
-}
-function overview() {
-  return (
-    summary() +
-    '<div class="split"><div><section class="panel"><h3>Task flow</h3>' +
-    stages
-      .map((s, i) => {
-        const n = db.tasks.filter((t) => t.status === i).length;
-        return (
-          '<div class="metric"><div class="between">' +
-          s +
-          "<b>" +
-          n +
-          "</b></div>" +
-          bar((n * 100) / (db.tasks.length || 1), colors[i]) +
-          "</div>"
-        );
-      })
-      .join("") +
-    '</section><section class="panel"><h3>Upcoming meetings</h3>' +
-    (meetings().filter(future).slice(0, 3).map(meetingRow).join("") ||
-      "<p>No meetings scheduled</p>") +
-    '</section></div><div><section class="panel">' +
-    report(db.revenue.filter((r) => r.date.startsWith(date().slice(0, 7)))) +
-    "<p>" +
-    fmt(date(), { month: "long", year: "numeric" }) +
-    '</p></section><section class="panel"><h3>Ready for review</h3>' +
-    reviews() +
-    "</section></div></div>"
   );
 }
 const taskLine = (t) =>
@@ -459,6 +484,7 @@ const reviews = () =>
     .map(taskLine)
     .join("") || "<p>All caught up</p>";
 function modal(title, body, submit) {
+  stopVoice();
   dialog.classList.toggle("login", db.role === null);
   dialog.innerHTML =
     (db.role === null
@@ -531,13 +557,15 @@ function account() {
     db.role === 1 ? null : (v) => commit({ action: "login", ...v }),
   );
 }
-function edit(idx, id, stage = 0) {
+function edit(idx, id, stage = 0, draft = {}) {
   const type = pages[idx],
     t = db[type].find((r) => r.id === id) || {
       status: stage,
       owner: db.role,
       progress: [0, 10, 90, 100][stage],
+      ...draft,
     };
+  if (idx === 2 && t.completed) return completedMeeting(t);
   const choices = [
     ...new Set(
       idx === 0
@@ -561,7 +589,9 @@ function edit(idx, id, stage = 0) {
       "text",
       'maxlength="100" ' + (idx === 1 ? 'list="choices"' : ""),
     ) +
-    suggestions;
+    suggestions +
+    pickProject(t.project) +
+    (t.legacy || idx === 2 ? privacy : "");
   if (!idx)
     body +=
       '<div class="pair">' +
@@ -621,7 +651,13 @@ function edit(idx, id, stage = 0) {
   body +=
     '<label>Notes<textarea name="notes" maxlength="4000">' +
     esc(t.notes || "") +
-    '</textarea></label><div class="row">' +
+    "</textarea></label>" +
+    (idx === 2
+      ? meetingTools(t) + extraMeeting(t)
+      : idx === 0
+        ? voiceButton("notes")
+        : "") +
+    '<div class="row">' +
     (id && db.role
       ? btn("remove:" + idx + ":" + id, icon("trash-2"), "danger", "Delete")
       : "") +
@@ -648,8 +684,32 @@ function edit(idx, id, stage = 0) {
   modal((id ? "Edit " : "New ") + singular[idx], body, (item) => {
     for (const k of ["progress", "owner", "status", "amount", "duration"])
       if (k in item) item[k] = Number(item[k]);
-    commit({ action: "save", type, id, item });
+    saveEditor(type, id, item);
   });
+  if (idx === 2) {
+    bindMeeting(id);
+    wireMeeting(t);
+  }
+  if (!idx && t.status === 2 && id && db.role) {
+    const form = $("dialog form");
+    form.insertAdjacentHTML(
+      "afterbegin",
+      wrap(
+        act("approveReview", "Approve", "check", "chip"),
+        act("returnReview", "Return to progress", "undo-2", "chip"),
+      ),
+    );
+    for (const [action, value] of [
+      ["approveReview", 3],
+      ["returnReview", 1],
+    ])
+      form.querySelector("[data-act=" + action + "]").onclick = () => {
+        form.elements.status.value = value;
+        form.elements.status.onchange();
+        form.requestSubmit();
+      };
+    icons();
+  }
   if (!idx) {
     const s = $("[name=status]"),
       p = $("[name=progress]");
@@ -690,8 +750,13 @@ function move(id, status) {
     });
 }
 function navigate() {
-  page = Math.max(0, pages.indexOf(location.hash.slice(1)));
-  if (db) render();
+  page = pages.indexOf(route()[0]);
+  if (page < 0) page = 3;
+  if (db) {
+    if (dialog.open) dialog.close();
+    render();
+    window.scrollTo(0, 0);
+  }
 }
 window.onhashchange = navigate;
 dialog.oncancel = (e) => {
@@ -704,8 +769,9 @@ document.onclick = async (e) => {
     if (a) edit(0, a.dataset.id);
     return;
   }
-  const [act, x, id] = b.dataset.act.split(":"),
+  const [act, x, id, z] = b.dataset.act.split(":"),
     n = Number(x);
+  if (handleAction(act, x, id, z, b)) return;
   switch (act) {
     case "product":
       productModal();
@@ -716,7 +782,7 @@ document.onclick = async (e) => {
       render();
       break;
     case "upload":
-      if (!db.products.length) productModal();
+      if (!db.products.length) productModal(true);
       else upload();
       break;
     case "template":
@@ -730,23 +796,9 @@ document.onclick = async (e) => {
         toast("Revenue imported");
       }
       break;
-    case "detail": {
-      const r = db.revenue.find((r) => r.id === x);
-      modal(
-        esc(r.title),
-        "<h2>" +
-          money(r.amount) +
-          "</h2><p>" +
-          r.date +
-          " · " +
-          r.period +
-          "</p><p>Transaction ID · " +
-          esc(r.ref) +
-          "</p>" +
-          (db.role ? btn("remove:1:" + x, "Delete transaction", "danger") : ""),
-      );
+    case "detail":
+      receiptForm(x);
       break;
-    }
     case "removeProduct":
       modal(
         "Delete product?",
@@ -760,6 +812,7 @@ document.onclick = async (e) => {
       }
       break;
     case "page":
+      dialog.close();
       location.hash = pages[n];
       break;
     case "board":
@@ -792,15 +845,13 @@ document.onclick = async (e) => {
       dialog.close();
       break;
     case "alerts":
-      modal(
-        "Ready for review",
-        reviews() +
-          "<h3>Due today or overdue</h3>" +
-          (db.tasks
-            .filter((t) => t.date <= date() && t.status < 3)
-            .map(taskLine)
-            .join("") || "<p>All caught up</p>"),
-      );
+      showAlerts();
+      break;
+    case "preset":
+      edit(2, undefined, 0, meetingDraft(n));
+      break;
+    case "dictate":
+      dictate(b, x);
       break;
     case "comment": {
       const note = $("#note").value;
@@ -906,6 +957,15 @@ main.oninput = (e) => {
   }
 };
 main.onchange = (e) => {
+  if (e.target.id === "range") {
+    dashRange = e.target.value;
+    render();
+  }
+  if (e.target.id === "revScope") {
+    revScope = e.target.value;
+    productFilter = "";
+    render();
+  }
   if (e.target.id === "product") {
     productFilter = e.target.value;
     render();

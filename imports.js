@@ -7,9 +7,9 @@ function validDate(d) {
   );
 }
 const norm = (s) => s.trim().toLowerCase();
-function parseBatch(db, { rows, period, start }) {
+function parseBatch(db, { rows, period, start, format }) {
   if (
-    !["Weekly", "Monthly"].includes(period) ||
+    !["Weekly", "Monthly", "Cumulative"].includes(period) ||
     !validDate(start) ||
     !Array.isArray(rows) ||
     !rows.length ||
@@ -30,12 +30,17 @@ function parseBatch(db, { rows, period, start }) {
     paise = 0;
   for (const [index, row] of rows.entries()) {
     const fail = (msg) => {
-      throw Error("Row " + (index + 2) + " · " + msg);
+      throw Error(
+        "Row " +
+          (Number.isInteger(row?.sourceRow) ? row.sourceRow : index + 2) +
+          " · " +
+          msg,
+      );
     };
     if (
       !row ||
       !validDate(row.date) ||
-      row.date < start ||
+      (period !== "Cumulative" && row.date < start) ||
       new Date(row.date) >= end
     )
       fail("Date outside this period or invalid.");
@@ -45,13 +50,34 @@ function parseBatch(db, { rows, period, start }) {
     if (!title) fail("Add the product first or check its name.");
     if (typeof row.ref !== "string" || !row.ref.trim() || row.ref.length > 100)
       fail("Enter a transaction ID.");
-    if (!/^\d{1,10}(\.\d{1,2})?$/.test(String(row.amount)))
+    const validMoney = (v) =>
+      ["number", "string"].includes(typeof v) &&
+      /^\d{1,10}(\.\d{1,2})?$/.test(String(v));
+    const paid = format === "paid";
+    let amount = row.amount;
+    if (paid) {
+      if (
+        row.status !== "PAID" ||
+        !validMoney(row.base) ||
+        !validMoney(row.discount)
+      )
+        fail("Check paid status, base amount and discount.");
+      amount =
+        (Math.round(row.base * 100) - Math.round(row.discount * 100)) / 100;
+      if (
+        row.net !== undefined &&
+        (!validMoney(row.net) || Number(row.net) !== amount)
+      )
+        fail("Net amount differs from base minus discount.");
+    }
+    if (!validMoney(amount))
       fail("Use a nonnegative INR amount with up to two decimals.");
     const r = {
       title,
       date: row.date,
       ref: row.ref.trim(),
-      amount: Number(row.amount),
+      amount: Number(amount),
+      ...(paid ? { commissionRate: 0.05 } : {}),
       period,
       notes: "",
     };

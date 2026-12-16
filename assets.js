@@ -1,4 +1,9 @@
 module.exports = {
+  "workspace.css": "workspace.css",
+  "business.js": "business.js",
+  "workspace.js": "workspace.js",
+  "forms.js": "forms.js",
+  "shortcuts.js": "shortcuts.js",
   "revenue.js": "revenue.js",
   "index.html": "index.html",
   "app.js": "app.js",

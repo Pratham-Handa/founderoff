@@ -32,9 +32,32 @@ const url = "http://127.0.0.1:4189";
     const errors = [];
     async function login(role, width) {
       const p = await browser.newPage({ viewport: { width, height: 850 } });
+      if (role === "founder")
+        await p.addInitScript(() => {
+          window.SpeechRecognition = class {
+            start() {
+              if (window.denyMic) this.onerror();
+              else {
+                this.onresult({ results: [[{ transcript: "Launch pilot" }]] });
+                this.onend();
+              }
+            }
+            abort() {}
+          };
+          window.delivered = [];
+          window.Notification = class {
+            static permission = "granted";
+            static async requestPermission() {
+              return "granted";
+            }
+            constructor(title, options) {
+              window.delivered.push(options.body);
+            }
+          };
+        });
       p.setDefaultTimeout(3500);
       p.on("pageerror", (e) => errors.push(e));
-      await p.goto(url);
+      await p.goto(url + "#tasks");
       if (role === "member") {
         await p.fill("[name=password]", "invalid");
         await p.click("dialog .primary");
@@ -70,7 +93,7 @@ const url = "http://127.0.0.1:4189";
     }
     const p = await login("member", 390);
     for (const [i, title] of ["Review me", "Sales", "Sync"].entries()) {
-      await p.click('[data-act="page:' + i + '"]');
+      await p.click('[data-act="page:' + i + '"]:visible');
       if (i === 1) {
         await p.click('[data-act="product"]');
         await p.fill("[name=title]", title);
@@ -91,7 +114,7 @@ const url = "http://127.0.0.1:4189";
     await p.waitForSelector("dialog", { state: "hidden" });
     await p.click('[data-act="past"]');
     assert.match(await p.innerText(".panel"), /Sync/);
-    await p.click('[data-act="page:1"]');
+    await p.click('[data-act="page:1"]:visible');
     const download = p.waitForEvent("download");
     await p.click('[data-act="template"]');
     const book = new (require("exceljs").Workbook)();
@@ -124,14 +147,24 @@ const url = "http://127.0.0.1:4189";
     assert.match(await p.innerText(".panel h1"), /1,610.35/);
     await p.click('[data-act="period:1"]');
     await p.fill("#week", "2026-12-14");
-    await p.waitForSelector('[data-act^="detail:"]');
-    assert.equal(await p.locator('[data-act^="detail:"]').count(), 1);
+    await p.waitForSelector('[data-act^="receipt:"]:not(:has-text("Manual"))');
+    assert.equal(
+      await p
+        .locator('[data-act^="receipt:"]:not(:has-text("Manual"))')
+        .count(),
+      1,
+    );
     await p.click('[data-act="new:1"]');
     assert.equal(await p.inputValue("[name=date]"), "2026-12-14");
     await p.click("[data-act=close]");
     await p.click('[data-act="period:2"]');
     await p.fill("#month", "2026-12");
-    assert.equal(await p.locator('[data-act^="detail:"]').count(), 2);
+    assert.equal(
+      await p
+        .locator('[data-act^="receipt:"]:not(:has-text("Manual"))')
+        .count(),
+      2,
+    );
     await p.click('[data-act="period:0"]');
     ws.getCell("D2").value = 123;
     await preview(true);
@@ -140,7 +173,103 @@ const url = "http://127.0.0.1:4189";
     await p.reload();
     await p.waitForSelector(".panel h1");
     assert.match(await p.innerText(".panel h1"), /1,610.35/);
-    await p.click('[data-act="page:3"]');
+    const multi = new (require("exceljs").Workbook)();
+    multi.addWorksheet("Summary").addRow(["Totals"]);
+    const sales = multi.addWorksheet("Paid Sales");
+    sales.addRow(["Report"]);
+    sales.addRow([
+      "No.",
+      "Registration ID",
+      "Date",
+      "Base Amount",
+      "Discount",
+      "Net Amount Received",
+      "Status",
+    ]);
+    sales.addRow([
+      1,
+      "A1",
+      "2026-08-09",
+      100,
+      10,
+      { formula: "D3-E3" },
+      "PAID",
+    ]);
+    sales.addRow([2, "A2", "2026-09-01", 100, 0, 100, "UNPAID"]);
+    sales.addRow([3, "A3", "2026-09-02", 50, 0, 50, "PAID"]);
+    sales.addRow([
+      "TOTAL",
+      { formula: "COUNTA(B3:B5)" },
+      null,
+      null,
+      null,
+      { formula: "SUM(F3:F5)" },
+    ]);
+    multi.addWorksheet("Excluded");
+    multi.addWorksheet("Raw");
+    const file = {
+      name: "multi.xlsx",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: await multi.xlsx.writeBuffer(),
+    };
+    {
+      async function openSales() {
+        await p.click('[data-act="upload"]');
+        await p.setInputFiles("[name=file]", file);
+        await p.waitForSelector("#tabs:visible");
+        assert.equal(await p.locator("[name=sheet] option").count(), 4);
+        await p.selectOption("[name=sheet]", { label: "Summary" });
+        assert(await p.isDisabled("dialog .primary"));
+        await p.selectOption("[name=sheet]", { label: "Paid Sales" });
+        await p.selectOption("[name=product]", { label: "Sales" });
+        await p.fill("[name=start]", "2026-11");
+        await p.click("dialog .primary");
+        await p.waitForSelector("#backToSheets, #error:not(:empty)");
+        assert.equal(await p.innerText("#error"), "");
+      }
+      await openSales();
+      assert.match(await p.innerText("dialog"), /2 new/);
+      assert.match(await p.innerText("dialog"), /140/);
+      assert.match(await p.innerText(".commission"), /7/);
+      assert.equal(await p.locator(".monthTotal").count(), 2);
+      await p.click("#backToSheets");
+      await p.click("dialog .primary");
+      await p.click("[data-act=confirmImport]");
+      await p.waitForSelector("dialog", { state: "hidden" });
+      await openSales();
+      assert.match(await p.innerText("dialog"), /2 duplicates/);
+      await p.click("[data-act=close]");
+      console.log(
+        "Four worksheets, paid register, cumulative totals, commission and duplicate checks passed.",
+      );
+    }
+    sales.getCell("A1").value = "Book orders (Till 30 November 2026)";
+    sales.getCell("B2").value = "Order ID";
+    sales.getCell("C2").value = "Order Date";
+    sales.getCell("H2").value = "Razorpay Payment ID";
+    sales.getCell("B3").value = "ORD-1";
+    sales.getCell("G3").value = "Confirmed / Invoice Sent";
+    sales.getCell("H3").value = "pay_test";
+    sales.getCell("G5").value = "Pending Payment";
+    await p.click('[data-act="upload"]');
+    await p.setInputFiles("[name=file]", {
+      ...file,
+      buffer: await multi.xlsx.writeBuffer(),
+    });
+    await p.waitForSelector("#tabs:visible");
+    assert.equal(
+      await p.innerText("[name=sheet] option:checked"),
+      "Paid Sales",
+    );
+    assert.equal(await p.inputValue("[name=start]"), "2026-11");
+    await p.selectOption("[name=product]", { label: "Sales" });
+    await p.click("dialog .primary");
+    await p.waitForSelector("#backToSheets");
+    assert.match(await p.innerText("dialog"), /1 new/);
+    assert.match(await p.innerText("dialog h1"), /90/);
+    await p.click("[data-act=close]");
+    await p.click('[data-act="page:3"]:visible');
     await p.getByText("Review me").first().click();
     await p.fill("#note", "Please approve");
     await p.click('[data-act^="comment"]');
@@ -159,12 +288,19 @@ const url = "http://127.0.0.1:4189";
       assert.equal(r.status(), 403);
     }
     const f = await login("founder", 1366);
+    await f.click(".bell");
+    assert.match(await f.innerText("dialog"), /Please approve/);
+    await f.click("[data-act=read]");
+    assert.equal(await f.locator(".bell b").count(), 0);
+    await f.click("[data-act=notify]");
+    await f.getByText("Disable desktop alerts").waitFor();
+    await f.click("[data-act=close]");
     for (const width of [320, 375, 560, 600, 768, 961, 1280, 1440]) {
       await f.setViewportSize({ width, height: 800 });
       for (const i of [1, 2, 3, 0]) {
-        await f.click('[data-act="page:' + i + '"]');
+        await f.click('[data-act="page:' + i + '"]:visible');
         await f.waitForSelector(
-          [".columns", ".revFilters", ".panel", ".summary"][i],
+          [".columns", ".revFilters", ".panel", ".kpis"][i],
         );
         assert(
           await f.evaluate(
@@ -220,6 +356,49 @@ const url = "http://127.0.0.1:4189";
       (await (await f.request.get(url + "/api")).json()).tasks.length,
       0,
     );
+    await f.evaluate(() => (window.denyMic = true));
+    f.once("dialog", (d) => d.accept());
+    await f.click("#quick .mic");
+    assert.match(await f.innerText("aside"), /Voice input unavailable/);
+    await f.evaluate(() => (window.denyMic = false));
+    f.once("dialog", (d) => d.accept());
+    await f.click("#quick .mic");
+    assert.equal(await f.inputValue("[name=quickTitle]"), "Launch pilot");
+    await f.press("[name=quickTitle]", "Enter");
+    await f.waitForSelector("article");
+    await f.evaluate(() => {
+      checkReminders();
+      checkReminders();
+    });
+    assert.equal(
+      await f.evaluate(
+        () => window.delivered.filter((s) => s.includes("Due today")).length,
+      ),
+      1,
+    );
+    await f.click('[data-act="page:2"]:visible');
+    await f.click('[data-act="preset:2"]');
+    const soon = new Date(Date.now() + 600000);
+    await f.fill("[name=date]", soon.toLocaleDateString("sv-SE"));
+    await f.fill("[name=time]", soon.toTimeString().slice(0, 5));
+    assert.match(await f.inputValue("[name=notes]"), /Launch pilot/);
+    await f.fill(
+      "[name=notes]",
+      "Team call. Decision: Start today. Action: Send contract",
+    );
+    await f.click("[data-act=draftRecap]");
+    assert.match(await f.inputValue("[name=recap]"), /Decision: Start today/);
+    await f.click("[data-act=follow]");
+    await f.waitForSelector("[name=tag]");
+    assert.equal(await f.inputValue("[name=title]"), "Send contract");
+    await f.click("dialog .primary");
+    await f.waitForSelector("dialog", { state: "hidden" });
+    await f.reload();
+    await f.waitForSelector(".snippet");
+    assert.match(await f.innerText(".snippet"), /Send contract/);
+    await f.click(".bell");
+    assert.match(await f.innerText("dialog"), /Starts in/);
+    await f.click("[data-act=close]");
     assert.deepEqual(errors, []);
     await f.click('[data-act="account"]');
     await f.click('[data-act="logout"]');

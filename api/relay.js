@@ -1,7 +1,7 @@
-const { randomBytes, createHmac, timingSafeEqual } = require("node:crypto");
+const { createHmac, timingSafeEqual } = require("node:crypto");
 const store = require("../storage");
-const { parseBatch, norm } = require("../imports");
-const token = () => randomBytes(24).toString("hex");
+const mutate = require("../operations");
+const B = require("../business");
 function sign(text, key) {
   return createHmac("sha256", key).update(text).digest("hex");
 }
@@ -47,7 +47,12 @@ function clean(type, x) {
   }
   if (type === "meetings") {
     check(/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time) && x.duration > 0);
-    return { ...item, time: x.time, duration: num(x.duration, 1440) };
+    return {
+      ...item,
+      time: x.time,
+      duration: num(x.duration, 1440),
+      recap: str(x.recap ?? "", 4000),
+    };
   }
   check(Number.isFinite(x.amount) && x.amount >= 0 && x.amount <= 1e12);
   return { ...item, amount: Math.round(x.amount * 100) / 100 };
@@ -61,15 +66,20 @@ module.exports = async function handler(req, res) {
     res.end(JSON.stringify(data));
   };
   try {
-    const keys = req.localKeys ?? [process.env.MEMBER_KEY, process.env.FOUNDER_KEY];
+    const keys = req.localKeys ?? [
+      process.env.MEMBER_KEY,
+      process.env.FOUNDER_KEY,
+    ];
     if (
       keys.some((k) => !k || k.length < 10) ||
       keys[0] === keys[1] ||
       (process.env.VERCEL && !process.env.DATABASE_URL)
     )
-      return send(503, { error: req.localKeys
-        ? "Check .env. MEMBER_KEY and FOUNDER_KEY must be different and at least 10 characters each."
-        : "Configure distinct keys and storage." });
+      return send(503, {
+        error: req.localKeys
+          ? "Check .env. MEMBER_KEY and FOUNDER_KEY must be different and at least 10 characters each."
+          : "Configure distinct keys and storage.",
+      });
     const cookie = req.headers.cookie?.match(
       /(?:^|; *)relay=([01])\.(\d+)\.([a-f0-9]+)/,
     );
@@ -81,9 +91,27 @@ module.exports = async function handler(req, res) {
       same(cookie[3], sign(cookie[1] + "." + cookie[2], keys[cookie[1]]))
     )
       role = +cookie[1];
-    const reply = () => send(200, role === null ? { role } : { role, ...db });
+    function reply() {
+      if (role === null) return send(200, { role });
+      const { reads, events, ...data } = db;
+      if (data.revenue.length > 1200) {
+        data.receiptCount = data.revenue.length;
+        data.revenue = data.revenue.slice(0, 1200);
+      }
+      return send(200, {
+        ...data,
+        role,
+        seen: reads.find((r) => r.role === role)?.keys || [],
+        events: events.slice(0, 15),
+      });
+    }
     if (req.method === "GET") {
-      if (role !== null) db = await store.read();
+      if (role !== null) {
+        const known = req.headers["x-relay-version"];
+        if (known && known === role + "-" + (await store.currentVersion()))
+          return send(200, { unchanged: true });
+        db = await store.read();
+      }
       return reply();
     }
     if (
@@ -103,7 +131,7 @@ module.exports = async function handler(req, res) {
       }
       body = JSON.parse(raw);
     }
-    const { action, type, id, item, password, version } = body;
+    const { action, password } = body;
     if (action === "login" || action === "logout") {
       role = null;
       if (action === "login") {
@@ -123,101 +151,66 @@ module.exports = async function handler(req, res) {
       );
       return reply();
     }
-    db = await store.read();
     if (role === null) return send(401, { error: "Sign in again." });
-    if (action === "delete" && !role)
-      return send(403, { error: "Only the founder can delete." });
-    if (db.version !== version)
-      return send(409, {
-        error: "Workspace changed. Reopen this item to see the latest version.",
-      });
-
-    async function persist(changes) {
-      const next = { ...db, ...changes, version: db.version + 1 };
-      if (!(await store.write(next)))
-        return send(409, {
-          error: "Workspace changed. Refresh and try again.",
-        });
-      db = next;
-      reply();
+    if (["delete", "archive", "void"].includes(action) && !role)
+      return send(403, { error: "Only the founder can delete or void." });
+    db = await store.read();
+    if (action === "receipts") {
+      if (body.version !== db.version)
+        return send(409, { error: "Receipts changed. Refresh to reload." });
+      const start = Math.max(0, Number(body.offset) || 0);
+      return send(200, { rows: db.revenue.slice(start, start + 1200) });
     }
-    if (action === "preview" || action === "import") {
-      let result;
-      try {
-        result = parseBatch(db, item);
-      } catch (e) {
-        return send(400, { error: e.message });
-      }
-      const { items, skipped, total } = result;
-      if (action === "preview") return send(200, { items, skipped, total });
-      if (!items.length) return reply();
-      return await persist({
-        revenue: [...items.map((r) => ({ ...r, id: token() })), ...db.revenue],
-      });
-    }
-    if (type === "products") {
-      if (action === "delete") {
-        const product = db.products.find((p) => p.id === id);
-        check(product);
-        if (db.revenue.some((r) => r.title === product.title))
-          return send(400, { error: "This product has revenue entries." });
-        return await persist({
-          products: db.products.filter((p) => p.id !== id),
-        });
-      }
-      check(
-        action === "save" &&
-          typeof item.title === "string" &&
-          item.title.trim() &&
-          item.title.length <= 100,
+    if (action === "history") {
+      const start = Math.max(0, Number(body.offset) || 0);
+      const rows = db.events.filter(
+        (e) =>
+          (!body.project || e.project === body.project) &&
+          (!body.company ||
+            e.company === body.company ||
+            db.projects.some(
+              (p) => p.id === e.project && p.company === body.company,
+            )),
       );
-      if (db.products.some((p) => norm(p.title) === norm(item.title)))
-        return send(400, { error: "Product already exists." });
-      return await persist({
-        products: [...db.products, { title: item.title.trim(), id: token() }],
+      return send(200, {
+        rows: rows.slice(start, start + 20),
+        total: rows.length,
       });
     }
-    check(["tasks", "meetings", "revenue"].includes(type));
-    const list = db[type].slice(),
-      i = list.findIndex((v) => v.id === id);
-    check(id ? i >= 0 : action === "save");
-    if (action === "delete") list.splice(i, 1);
-    else if (action === "comment") {
-      check(
-        type === "tasks" &&
-          typeof item === "string" &&
-          item.trim() &&
-          item.length <= 2000,
-      );
-      list[i] = {
-        ...list[i],
-        comments: [
-          ...list[i].comments,
-          { role, text: item.trim(), at: Date.now() },
-        ],
-      };
-    } else {
-      check(action === "save");
-      const row = { ...clean(type, item), id: id || token() };
-      if (type === "revenue") {
-        check(!list[i]?.ref);
-        const product = db.products.find(
-          (p) => norm(p.title) === norm(row.title),
-        );
-        if (!product) return send(400, { error: "Add the product first." });
-        row.title = product.title;
-      }
-      if (type === "tasks") row.comments = list[i]?.comments || [];
-      if (id) list[i] = row;
-      else list.unshift(row);
+    if (action === "report") {
+      const { invoices, receipts, numbers, project } = B.ledger(db);
+      const match = (r) =>
+        (!body.vertical || r.vertical === body.vertical) &&
+        (!body.project || (r.project || r.id) === body.project);
+      const projects = db.projects.filter(match);
+      return send(200, {
+        metrics: numbers(
+          projects,
+          invoices.filter(match),
+          receipts.filter(match),
+        ),
+        projects: projects.map((p) => ({ code: p.code, ...project(p) })),
+      });
     }
-
-    return await persist({ [type]: list });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const next = structuredClone(db);
+      const result = mutate(next, role, body, clean);
+      if (result) return send(200, result);
+      next.version++;
+      if (await store.write(next, db)) {
+        db = next;
+        return reply();
+      }
+      db = await store.read();
+    }
+    return send(409, { error: "Workspace changed. Refresh and retry." });
   } catch (e) {
-    send(400, {
-      error: e.message.startsWith("Workspace capacity")
-        ? e.message
-        : "Unable to complete request. Check inputs and storage.",
-    });
+    if (e.conflict) return send(409, { error: e.message });
+    if (e.public)
+      return send(e.message.startsWith("Only the founder") ? 403 : 400, {
+        error: e.message,
+      });
+    console.error("Relay request failed", e.code || e.name);
+    return send(400, { error: "Check the fields and storage connection." });
   }
 };
