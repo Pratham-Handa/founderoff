@@ -39,6 +39,12 @@ With no database URL, the local server persists records in the ignored `.relay/`
 
 The standard template uses `Transaction ID`, `Product`, `Date`, and `Amount`. Use Excel dates or YYYY-MM-DD and numeric INR amounts with up to two decimal places. The importer also supports recognized paid sales registers. Repeated transactions with matching IDs, dates, and amounts are skipped within the same product. Conflicting dates or amounts block the batch. Apply an existing receipt to the invoice when the cash has already been recorded.
 
+## Track social visibility
+
+Open **Socials** and add a public Instagram, Facebook, or LinkedIn page link. Use **Log metrics** to enter numbers from that account’s native analytics for a 7-day or 30-day window. Leave unavailable metrics blank. Comparison cards use the latest earlier period of the same length that does not overlap. History lets you review and correct entries.
+
+Relay stores page links and manually entered metrics. Adding a link does not connect the account or fetch its analytics.
+
 ## Build and test
 
 ```sh

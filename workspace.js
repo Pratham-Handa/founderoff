@@ -117,6 +117,7 @@ const navItems = [
   [2, "Meetings", "calendar-days"],
   [0, "Tasks", "square-check-big"],
   [7, "People", "users"],
+  [10, "Socials", "chart-line"],
   [8, "Settings", "settings"],
 ];
 function shell() {
@@ -135,9 +136,9 @@ function shell() {
     logo +
     btn("fold", icon("panel-left", 17), "fold", "Toggle sidebar") +
     '<div class="navset">' +
-    navItems.slice(0, 8).map(navButton).join("") +
+    navItems.filter(([n]) => n !== 8).map(navButton).join("") +
     '</div><div class="sideFoot">' +
-    navButton(navItems[8]) +
+    navButton(navItems.find(([n]) => n === 8)) +
     btn(
       "account",
       avatar(db.role) +
@@ -176,6 +177,7 @@ function shell() {
   document.body.classList.add("workspace");
 }
 function businessPage() {
+  if (page === 10) return socialsPage();
   const [, id, tab] = route();
   if (page === 3) return home();
   if (page === 4)

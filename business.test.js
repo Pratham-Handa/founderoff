@@ -255,10 +255,60 @@ async function run() {
     },
     400,
   );
+  await request(
+    {
+      action: "save",
+      type: "socialAccounts",
+      item: {
+        platform: "instagram",
+        title: "Example",
+        url: "https://instagram.com.evil.example/example",
+      },
+    },
+    400,
+  );
+  await save("socialAccounts", {
+    platform: "instagram",
+    title: "Example Instagram",
+    url: "https://instagram.com/example/?utm_source=test",
+  });
+  const social = db.socialAccounts[0];
+  assert.equal(social.url, "https://www.instagram.com/example");
+  const metrics = {
+    account: social.id,
+    days: 7,
+    end: day,
+    visibility: 420,
+    followers: 0,
+    reach: "",
+  };
+  await save("socialSnapshots", metrics);
+  assert.deepEqual(db.socialSnapshots[0].metrics, {
+    visibility: 420,
+    followers: 0,
+  });
+  await request(
+    { action: "save", type: "socialSnapshots", item: metrics },
+    400,
+  );
+  await request(
+    {
+      action: "save",
+      type: "socialSnapshots",
+      item: { ...metrics, end: B.today(1) },
+    },
+    400,
+  );
+  await request(
+    { action: "archive", type: "socialAccounts", id: social.id },
+    403,
+  );
   const next = JSON.parse(fs.readFileSync(path.join(dir, "workspace-v2.json")));
   next.version = original.version + 1;
   assert(await storage.writeSQL(engine, next, original));
   const loaded = await storage.load(engine);
+  assert.equal(loaded.socialAccounts[0].id, social.id);
+  assert.equal(loaded.socialSnapshots[0].metrics.visibility, 420);
   assert.equal(loaded.allocations.length, 2);
   assert.deepEqual(loaded.meetings.find((r) => r.id === m.id).participants, [
     contact,
@@ -302,6 +352,7 @@ async function run() {
       "billing",
       "people",
       "settings",
+      "socials",
     ]) {
       await p.goto(origin + "/#" + hash);
       await p.waitForFunction(
@@ -319,6 +370,28 @@ async function run() {
         await p.screenshot({ path: ".relay/v2-mobile.png" });
     }
   }
+  await p.click('[data-act="socialAdd"]');
+  await p.selectOption('[name="platform"]', "linkedin");
+  await p.fill('[name="title"]', "Example LinkedIn");
+  await p.fill('[name="url"]', "linkedin.com/company/example");
+  await p.click('dialog button[type="submit"], dialog form .primary');
+  await p.getByRole("heading", { name: "Example LinkedIn" }).waitFor();
+  await p.click('[data-act^="socialLog:"]');
+  await p.fill('[name="visibility"]', "765");
+  await p.click("dialog form .primary");
+  await p
+    .locator(".social-stat")
+    .filter({ hasText: "Impressions" })
+    .getByText("765")
+    .waitFor();
+  await p.click('[data-act="socialFilter:instagram"]');
+  await p
+    .locator(".social-stat")
+    .filter({ hasText: "Views" })
+    .getByText("420")
+    .waitFor();
+  await p.click('[data-act="socialFilter:facebook"]');
+  await p.getByText("Add a page to start tracking its visibility.").waitFor();
   await p.click('[data-act="page:5"]:visible');
   await p.click('[data-act="company"]');
   await p.click('[data-act="createCompany"]');

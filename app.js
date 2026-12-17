@@ -12,6 +12,7 @@ const pages = [
     "people",
     "settings",
     "project",
+    "socials",
   ],
   labels = [
     "Task board",
@@ -24,6 +25,7 @@ const pages = [
     "People",
     "Settings",
     "Project",
+    "Socials",
   ],
   singular = ["task", "revenue entry", "meeting"],
   names = ["Member", "Founder"],

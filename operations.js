@@ -1,6 +1,7 @@
 const B = require("./business");
 const { fail, code, uid, cents } = require("./records");
 const { parseBatch, norm } = require("./imports");
+const { socialPageUrl, socialMetrics } = require("./social-platforms");
 function text(v, max = 500, required = false) {
   const s = v ?? "";
   fail(
@@ -49,6 +50,8 @@ function mutate(
     "revenue",
     "invoices",
     "allocations",
+    "socialAccounts",
+    "socialSnapshots",
   ];
   fail(
     allowed.includes(type) || ["preview", "import", "seen"].includes(action),
@@ -104,6 +107,61 @@ function mutate(
     fail([0, 1].includes(Number(v)));
     return +v;
   };
+  if (type === "socialAccounts" || type === "socialSnapshots") {
+    if (action === "delete" || action === "archive") {
+      founder();
+      fail(old);
+      if (type === "socialAccounts") put(type, { archived: true }, old);
+      else
+        db.socialSnapshots = db.socialSnapshots.filter((row) => row.id !== id);
+      return;
+    }
+    fail(action === "save");
+    if (type === "socialAccounts") {
+      const platform = old?.platform ?? x.platform;
+      const url = socialPageUrl(platform, x.url);
+      fail(url, "Enter a public profile or page link for this platform.");
+      fail(
+        !db.socialAccounts.some(
+          (row) => row.id !== id && row.url.toLowerCase() === url.toLowerCase(),
+        ),
+        "This page is already in the workspace.",
+      );
+      put(type, { platform, url, title: text(x.title, 100, true) }, old);
+      return;
+    }
+    const account = get("socialAccounts", old?.account ?? x.account);
+    const end = date(x.end, true);
+    const days = Number(x.days);
+    fail(
+      [7, 30].includes(days) && end <= B.today(),
+      "Choose a valid reporting period through today.",
+    );
+    fail(
+      !db.socialSnapshots.some(
+        (row) =>
+          row.id !== id &&
+          row.account === account.id &&
+          row.end === end &&
+          row.days === days,
+      ),
+      "This period already has an entry. Open it from History to edit.",
+    );
+    const metrics = {};
+    for (const key of socialMetrics) {
+      const value = x[key];
+      if (value === "" || value == null) continue;
+      fail(
+        (typeof value === "number" || typeof value === "string") &&
+          /^\d{1,12}$/.test(String(value)),
+        "Metrics must be whole numbers from zero to 999,999,999,999.",
+      );
+      metrics[key] = Number(value);
+    }
+    fail(Object.keys(metrics).length, "Enter at least one metric.");
+    put(type, { account: account.id, end, days, metrics }, old);
+    return;
+  }
   if (action === "seen") {
     fail(
       Array.isArray(x) &&

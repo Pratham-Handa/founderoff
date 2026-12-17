@@ -14,6 +14,7 @@ const links = {
   revenue: { project: "projects", product: "products" },
   invoices: { project: "projects" },
   allocations: { receipt: "revenue", invoice: "invoices" },
+  socialSnapshots: { account: "socialAccounts" },
   participants: { meeting: "meetings", contact: "contacts" },
   assignments: { project: "projects", contact: "contacts" },
   comments: { task: "tasks" },
@@ -219,7 +220,11 @@ function localSave(d) {
   fs.renameSync(file + ".tmp", file);
 }
 function local() {
-  if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file));
+  if (fs.existsSync(file)) {
+    const data = JSON.parse(fs.readFileSync(file));
+    for (const table of tables) data[table] ??= [];
+    return data;
+  }
   const old = fs.existsSync(legacy) ? JSON.parse(fs.readFileSync(legacy)) : {};
   const d = migrate(old);
   d.migration = reconcile(old, d);

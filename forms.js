@@ -705,6 +705,7 @@ async function historyPanel(project, company, offset = 0) {
   }
 }
 function handleAction(act, x, id, z, b) {
+  if (handleSocialAction(act, x, id)) return true;
   const v = route()[0] === "verticals" ? vOf(route()[1])?.id : null;
   const p = route()[0] === "project" ? projectOf(route()[1]) : null;
   switch (act) {

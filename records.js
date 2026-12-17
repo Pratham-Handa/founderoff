@@ -15,6 +15,8 @@ const tables = [
   "allocations",
   "events",
   "reads",
+  "socialAccounts",
+  "socialSnapshots",
 ];
 const fail = (ok, message = "Invalid record.") => {
   if (!ok) throw Object.assign(Error(message), { public: true });

@@ -1,4 +1,7 @@
 module.exports = {
+  "social-platforms.js": "social-platforms.js",
+  "socials.js": "socials.js",
+  "socials.css": "socials.css",
   "workspace.css": "workspace.css",
   "business.js": "business.js",
   "workspace.js": "workspace.js",
